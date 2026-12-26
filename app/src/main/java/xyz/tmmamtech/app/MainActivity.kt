@@ -1,29 +1,30 @@
 package xyz.tmmamtech.app
 
-import android.app.DownloadManager
+import android.annotation.SuppressLint
 import android.content.Context
-import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.view.View
 import android.webkit.JavascriptInterface
-import android.webkit.URLUtil
-import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
 
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         webView = WebView(this)
         setContentView(webView)
+
+        // تفعيل التسريع العتادي لمعالجة الرسوميات والتقليب بسلاسة ومنع التقطيع
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
         webView.settings.apply {
             javaScriptEnabled = true
@@ -33,77 +34,50 @@ class MainActivity : AppCompatActivity() {
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
+
+            // تحسين سرعة التحميل والتقليب وتقليل استهلاك البيانات عبر الكاش
+            cacheMode = WebSettings.LOAD_DEFAULT
+            loadsImagesAutomatically = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
         }
 
-        // ربط الطباعة المباشرة من الموقع بنظام أندرويد (لحفظ PDF بحجم A4)
-        webView.addJavascriptInterface(PrintInterface(this, webView), "AndroidPrint")
+        // ربط واجهة JavaScript للطباعة وحفظ PDF من صفحة exam-builder.html
+        webView.addJavascriptInterface(WebAppInterface(this, webView), "AndroidPrinter")
 
         webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val url = request?.url?.toString() ?: return false
-                // فتح روابط الموقع داخل التطبيق
-                if (url.contains("tmmamtech.xyz")) {
-                    return false
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                if (url != null) {
+                    view?.loadUrl(url)
                 }
-                return false
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                // إعادة توجيه أي window.print() تلقائياً لنافذة الطباعة وحفظ PDF
-                view?.evaluateJavascript(
-                    "window.print = function() { AndroidPrint.printPage(); };",
-                    null
-                )
+                return true
             }
         }
-
-        // دعم تنزيل الملفات المباشرة (PDF وغيره)
-        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-            try {
-                val request = DownloadManager.Request(Uri.parse(url))
-                request.setMimeType(mimetype)
-                request.addRequestHeader("User-Agent", userAgent)
-                val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
-                request.setTitle(fileName)
-                request.setDescription("جاري تحميل الملف...")
-                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                dm.enqueue(request)
-            } catch (_: Exception) {
-            }
-        }
-
-        // دعم زر الرجوع في الهاتف للتنقل داخل صفحات الموقع
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    finish()
-                }
-            }
-        })
 
         webView.loadUrl("https://tmmamtech.xyz")
     }
 
-    class PrintInterface(private val context: Context, private val webView: WebView) {
+    // زر الرجوع في الهاتف يرجع للصفحة السابقة داخل الموقع بدلاً من إغلاق التطبيق
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    // كلاس الطباعة وحفظ الصفحة كـ PDF بمقاس A4
+    class WebAppInterface(private val context: Context, private val webView: WebView) {
         @JavascriptInterface
         fun printPage() {
-            (context as AppCompatActivity).runOnUiThread {
+            webView.post {
                 val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
-                val jobName = "TmmamTech_Exam_${System.currentTimeMillis()}"
-                val printAdapter = webView.createPrintDocumentAdapter(jobName)
-
-                val attributes = PrintAttributes.Builder()
-                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
-                    .setResolution(PrintAttributes.Resolution("pdf", "pdf", 300, 300))
-                    .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                    .build()
-
-                printManager.print(jobName, printAdapter, attributes)
+                val printAdapter = webView.createPrintDocumentAdapter("TmmamTech_Document")
+                val jobName = "TmmamTech Document"
+                val builder = PrintAttributes.Builder()
+                builder.setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                printManager.print(jobName, printAdapter, builder.build())
             }
         }
     }
